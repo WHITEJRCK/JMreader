@@ -4,6 +4,9 @@
 
 **没有广告，没有视频，没有小说，没有游戏，没有签到。** 只有漫画：浏览、搜索、阅读、下载。
 
+[![最新版本](https://img.shields.io/github/v/release/WHITEJRCK/JMreader?label=%E4%B8%8B%E8%BD%BD)](https://github.com/WHITEJRCK/JMreader/releases/latest)
+[![License](https://img.shields.io/github/license/WHITEJRCK/JMreader)](LICENSE)
+
 > 数据来自你自己原本在用的漫画站点，本客户端只是一个壳。
 
 ---
