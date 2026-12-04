@@ -1,13 +1,39 @@
 # JMReader
 
-一个干净的漫画阅读客户端，用原生 Android 手写（无第三方 UI 库），界面与交互参考 EhViewer。
+一个干净的漫画阅读客户端，用原生 Android 手写（无第三方 UI 库）。
 
 **没有广告，没有视频，没有小说，没有游戏，没有签到。** 只有漫画：浏览、搜索、阅读、下载。
 
 [![最新版本](https://img.shields.io/github/v/release/WHITEJRCK/JMreader?label=%E4%B8%8B%E8%BD%BD)](https://github.com/WHITEJRCK/JMreader/releases/latest)
 [![License](https://img.shields.io/github/license/WHITEJRCK/JMreader)](LICENSE)
 
-> 数据来自你自己原本在用的漫画站点，本客户端只是一个壳。
+---
+
+## 关于本项目
+
+**这个软件是照着 JMComic 这款 App 和它所对接的漫画站点开发的。**
+
+具体来说：
+
+- **数据来源**：本客户端不生产、不存储、不托管任何内容。所有漫画、图片、评论、账号数据都来自
+  禁漫天堂（18comic）及其移动端所对接的站点。客户端本身只是一个访问层。
+- **开发参照**：功能与接口是照着 **JMComic 移动客户端**（Android 版，`com.a7m3p9xv.t6qk2z8.app`，
+  Capacitor + React 打包）逆向分析出来的。站点没有公开的 API 文档，主机发现、请求签名、
+  响应加密、图床地址规则、图片打乱算法等全部是从该客户端的运行时行为中观察并复刻的，
+  目的是做出一个与站点兼容的客户端。
+- **界面参照**：界面布局与交互参考 **[EhViewer](https://github.com/Ehviewer-Overhauled/Ehviewer)**
+  的开源实现思路（多板块横滑推荐、抽屉式侧栏、三向阅读器、跟手翻页等），但代码全部重写。
+- **为什么重做**：原客户端内置大量广告位、短视频入口、小说、小游戏、签到、一番赏等与看漫画
+  无关的模块。本项目只保留看漫画必需的那部分功能，用原生控件重写，因此体积极小、启动快、
+  没有广告和追踪。
+
+### 免责
+
+- 本站点的内容版权归原作者及站点所有，本项目**不提供、不分发、不托管任何漫画内容**。
+- 站点协议细节是从公开的客户端网络行为中观察得到，仅用于实现兼容客户端；如有侵权或违反
+  站点条款之处，请联系删除。
+- 请遵守你所在地区的法律法规以及所访问站点自身的服务条款。使用本项目产生的任何后果由
+  使用者自行承担。
 
 ---
 
@@ -82,7 +108,7 @@ src/com/jmreader/app/
   Api.java               网络层：主机发现、签名、AES 解密、全部业务接口
   Img.java               图片加载：内存 LRU + 磁盘缓存 + 线程池 + 打乱还原
   Ui.java                主题取色、dp、圆角、常用控件
-  RoundImageView.java    圆角图片（BitmapShader + drawRoundRect）
+  RoundImageView.java    圆角图片（clipPath + CENTER_CROP）
   MainActivity.java      主界面 + 右滑抽屉
   HomeView.java          首页 / 分类 tab
   ComicGrid.java         自适应列数封面网格（分页加载）
@@ -119,8 +145,7 @@ res/                     资源（主题、启动图标）
 ## 说明
 
 - 本工程不含任何广告 SDK、统计 SDK 或第三方 UI 库。
-- 站点协议与图片地址规则是从公开的网络请求行为中观察得到并复刻的，仅用于兼容该站点的自有客户端。
-- 请遵守你所在地区的法律法规，以及所访问站点自身的服务条款。本项目不提供、不托管任何内容。
+- 开发参照与免责声明见上文「关于本项目」。
 
 ## License
 
