@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_bg">#FFF7F7F7</color>
+    <color name="accent">#FF1E88E5</color>
+    <color name="accent_dark">#FF1565C0</color>
+    <color name="reader_bg">#FF000000</color>
+</resources>

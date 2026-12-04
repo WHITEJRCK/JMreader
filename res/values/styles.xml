@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.Light.DarkActionBar">
+        <item name="android:colorPrimary">@color/accent</item>
+        <item name="android:colorPrimaryDark">@color/accent_dark</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/app_bg</item>
+    </style>
+    <!-- 首页自己画标题栏，不要系统那条 -->
+    <style name="MainTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/accent</item>
+        <item name="android:colorPrimaryDark">@color/accent_dark</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/app_bg</item>
+    </style>
+    <style name="ReaderTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/reader_bg</item>
+        <item name="android:colorPrimary">@color/reader_bg</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+</resources>
