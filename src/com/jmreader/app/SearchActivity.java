@@ -49,7 +49,7 @@ public class SearchActivity extends Activity {
         bar.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
 
         input = new EditText(this);
-        input.setHint("输入关键词");
+        input.setHint("关键词，或输入 JM 号直达");
         input.setTextSize(14);
         input.setSingleLine(true);
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -289,6 +289,13 @@ public class SearchActivity extends Activity {
         String q = input.getText().toString().trim();
         if (q.length() == 0) {
             Ui.toast(this, "请输入关键词");
+            return;
+        }
+        String jm = HomeView.parseJmId(q);
+        if (jm != null) {
+            Intent it = new Intent(this, ComicActivity.class);
+            it.putExtra("aid", jm);
+            startActivity(it);
             return;
         }
         curQ = q;

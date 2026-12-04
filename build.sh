@@ -31,11 +31,19 @@ if [ -z "$BT" ] || [ ! -x "$BT/aapt2" ]; then
   exit 1
 fi
 
-# android.jar：优先 android-27，其次任意可用平台
+# android.jar：优先 android-27，其次任意可用平台；再回退到随仓库/环境提供的 toolchain
 if [ -z "$SDKJAR" ]; then
   for api in android-27 android-28 android-29 android-30 android-31 android-32 android-33; do
     if [ -f "$SDK_ROOT/platforms/$api/android.jar" ]; then
       SDKJAR=$SDK_ROOT/platforms/$api/android.jar
+      break
+    fi
+  done
+fi
+if [ -z "$SDKJAR" ]; then
+  for d in "$PWD/../toolchain" "$HOME/projects/toolchain" /root/projects/toolchain; do
+    if [ -f "$d/android-27.jar" ]; then
+      SDKJAR=$d/android-27.jar
       break
     fi
   done
@@ -50,9 +58,17 @@ if [ -z "$D8JAR" ]; then
   if [ -f "$BT/lib/d8.jar" ]; then
     D8JAR=$BT/lib/d8.jar
   else
-    echo "找不到 d8.jar，请设置 D8JAR" >&2
-    exit 1
+    for d in "$PWD/../toolchain" "$HOME/projects/toolchain" /root/projects/toolchain; do
+      if [ -f "$d/d8-34.jar" ]; then
+        D8JAR=$d/d8-34.jar
+        break
+      fi
+    done
   fi
+fi
+if [ -z "$D8JAR" ] || [ ! -f "$D8JAR" ]; then
+  echo "找不到 d8.jar，请设置 D8JAR" >&2
+  exit 1
 fi
 
 KS=${KS:-keystore/jmreader.jks}

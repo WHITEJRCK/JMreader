@@ -110,6 +110,11 @@ public class HomeView extends LinearLayout {
             it.putExtra("openFilter", true);
             c.startActivity(it);
         });
+        // 长按搜索框：输入 JM 号直接跳转漫画详情
+        searchBox.setOnLongClickListener(v -> {
+            showJmJumpDialog(c);
+            return true;
+        });
         bar.addView(searchBox);
         addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -813,6 +818,7 @@ public class HomeView extends LinearLayout {
         root.addView(menuItem(c, "▶", "我的追更", () -> openList("追更", ListActivity.MODE_TRACKING)));
         root.addView(menuItem(c, "◷", "浏览记录", () -> openList("浏览记录", ListActivity.MODE_HISTORY)));
         root.addView(menuItem(c, "↓", "离线下载", () -> c.startActivity(new Intent(c, DownloadActivity.class))));
+        root.addView(menuItem(c, "#", "JM 号直达", () -> showJmJumpDialog(c)));
         root.addView(menuItem(c, "⚙", "设置", () -> c.startActivity(new Intent(c, SettingsActivity.class))));
         root.addView(menuItem(c, "↻", "刷新线路", () -> {
             api.resetHost();
@@ -820,7 +826,7 @@ public class HomeView extends LinearLayout {
             boot();
         }));
         root.addView(menuItem(c, "ℹ", "关于", () -> new AlertDialog.Builder(c)
-                .setTitle("JMReader 1.0.0")
+                .setTitle("JMReader 1.0.31")
                 .setMessage("一个干净的漫画阅读客户端。\n\n无广告、无视频、无小说、无游戏、无签到。\n数据来自你原本使用的漫画站点。")
                 .setPositiveButton("好", null)
                 .show()));
@@ -875,6 +881,55 @@ public class HomeView extends LinearLayout {
         it.putExtra("mode", mode);
         it.putExtra("title", title);
         c.startActivity(it);
+    }
+
+    /** 从用户输入中解析 JM 号：支持 422389、JM422389、jm422389、/album/422389/。 */
+    static String parseJmId(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.length() == 0) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?i)(?:/album/|[?&](?:id|aid)=|^jm\\s*)(\\d+)")
+                .matcher(s);
+        if (m.find()) return m.group(1);
+        if (s.matches("\\d{4,}")) return s;
+        return null;
+    }
+
+    /** 输入 JM 号直达漫画详情（与原客户端「JM号搜索」一致）。 */
+    private void showJmJumpDialog(final Context c) {
+        final android.widget.EditText ed = new android.widget.EditText(c);
+        ed.setHint("输入 JM 号，例如 422389");
+        ed.setTextSize(15);
+        ed.setSingleLine(true);
+        ed.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        ed.setTextColor(Ui.fg(c));
+        ed.setHintTextColor(Ui.fg2(c));
+        ed.setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 10));
+        ed.setBackground(Ui.round(Ui.inputBg(c), 10, c));
+
+        LinearLayout box = Ui.col(c);
+        box.setPadding(Ui.dp(c, 18), Ui.dp(c, 8), Ui.dp(c, 18), 0);
+        box.addView(ed);
+        TextView tip = Ui.text(c, "JM 号就是详情页地址末尾那串数字（aid）。", 11, Ui.fg2(c));
+        tip.setPadding(0, Ui.dp(c, 8), 0, 0);
+        box.addView(tip);
+
+        new AlertDialog.Builder(c)
+                .setTitle("JM 号直达")
+                .setView(box)
+                .setPositiveButton("打开", (d, w) -> {
+                    String id = parseJmId(ed.getText().toString());
+                    if (id == null) {
+                        Ui.toast(c, "请输入正确的 JM 号");
+                        return;
+                    }
+                    Intent it = new Intent(c, ComicActivity.class);
+                    it.putExtra("aid", id);
+                    c.startActivity(it);
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private View menuItem(Context c, String icon, String label, Runnable onClick) {
