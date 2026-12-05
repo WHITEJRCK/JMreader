@@ -668,11 +668,14 @@ public class ComicActivity extends Activity {
     private void startDownload(final TextView btn) {
         File dir = Downloader.bookDir(aid);
         JSONObject info = Downloader.readInfo(dir);
-        int done = info == null ? 0 : info.optInt("total", 0);
+        // 用磁盘上真实的图片张数，而不是 info 里记的 done：
+        // 旧版本把 total（总页数）当成已下载数写进记录，导致「标了完成但只有几张图」，
+        // 用户点进离线阅读就是一片空。
+        int have = Downloader.pageCount(dir);
         // 只认「已完成且页数覆盖当前整本」的旧记录：分卷合并前的旧下载只有第一卷，
         // 不能再当成已完成，否则永远补不齐后面的卷。
         if (info != null && info.optBoolean("finished", false)
-                && (bookTotal <= 0 || done >= bookTotal)) {
+                && have > 0 && (bookTotal <= 0 || have >= bookTotal)) {
             Ui.toast(this, "这本已经下载好了");
             return;
         }
@@ -690,11 +693,19 @@ public class ComicActivity extends Activity {
                 btn.setEnabled(true);
                 if (job.error != null) {
                     btn.setText("下载整本");
-                    Ui.toast(ComicActivity.this, "下载中断：" + job.error
-                            + "（已存 " + job.done + " 张，可再点继续）");
+                    String why = job.failReasons.isEmpty() ? ""
+                            : "\n" + job.failReasons.get(0);
+                    new AlertDialog.Builder(ComicActivity.this)
+                            .setTitle("下载没有全部完成")
+                            .setMessage("已存 " + Downloader.pageCount(Downloader.bookDir(aid))
+                                    + " 张，缺 " + job.failed + " 张。" + why
+                                    + "\n\n再点一次「下载整本」会接着补（已下好的不会重下）。")
+                            .setPositiveButton("知道了", null)
+                            .show();
                 } else {
-                    btn.setText("已下载 " + job.done + " 张");
-                    Ui.toast(ComicActivity.this, "下载完成，共 " + job.done + " 张");
+                    int n = Downloader.pageCount(Downloader.bookDir(aid));
+                    btn.setText("已下载 " + n + " 张");
+                    Ui.toast(ComicActivity.this, "下载完成，共 " + n + " 张");
                 }
             }
         });

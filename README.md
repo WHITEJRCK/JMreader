@@ -48,6 +48,7 @@
 - **账号**：登录后收藏、追更、评论
 - **主题**：亮色 / 暗色 / 跟随系统，全界面即时生效
 - **设置**：翻页方式、页面缩放、自动翻页、屏幕常亮、显示进度 / 时钟 / 电量、音量键翻页与方向、屏幕方向、全屏、列表列数、阅读缓存大小、下载路径
+- **翻译**：阅读页自动识别并翻译画面文字（日文 / 中文 / 英文 / 韩文），译文可按原文位置盖在气泡上、贴在旁边、或列在页面下方；支持竖排、字色、底板透明度调节
 
 ## 界面
 
@@ -120,13 +121,17 @@ src/com/jmreader/app/
   SearchActivity.java    搜索 + 过滤面板
   ListActivity.java      收藏 / 追更 / 历史 列表
   LoginActivity.java     登录
-  SettingsActivity.java  设置
-  ReaderPrefs.java       阅读与界面偏好（SharedPreferences）
+  SettingsActivity.java  设置（阅读 / 显示 / 首页 / 下载）
+  TransActivity.java     翻译设置（抽屉进入）
+  Trans.java             翻译：OCR + 翻译接口 + 行框归一化
+  ReaderPrefs.java       阅读、界面与翻译偏好（SharedPreferences）
 tools/strip_params.py    剥离 javac 21 的 MethodParameters
+tools/jmfetch.py         协议复现（主机发现 / 解密 / 取章节图），排查接口用
+tools/unstrip.py         打乱还原的参考实现（与 App 内算法一致）
 res/                     资源（主题、启动图标）
 ```
 
-约 7300 行 Java，`minSdk 21` / `targetSdk 30`。
+约 9000 行 Java，`minSdk 21` / `targetSdk 30`，APK 约 400 KB。
 
 ## 一些实现说明
 
@@ -141,6 +146,24 @@ res/                     资源（主题、启动图标）
 
 **无 logcat 的排查方式。** 开发环境拿不到 logcat，所以 `App.java` 装了全局
 `UncaughtExceptionHandler`，把栈写进应用私有目录的 `crash.txt`，主界面启动时以覆盖层显示。
+
+## 翻译
+
+阅读页会把当前页交给 OCR 识别出文字行与它们的坐标，再把每行送去翻译，最后按原坐标
+贴回画面上。**不申请悬浮窗权限，不录屏，不读取其他应用的画面**——只处理阅读器自己
+加载的这一页图片，所以不需要任何系统级屏幕权限。
+
+- **引擎**：识别用 [ocr.space](https://ocr.space/ocrapi) 的云端接口（免费额度每月 25000 次），
+  翻译用 [MyMemory](https://mymemory.translated.net/) 的公开接口。两者都不需要注册即可试用；
+  内置的公共 Key 有频率限制，若提示失败可在 `ocr.space/ocrapi/freekey` 用邮箱申请一个填进设置里。
+- **只翻本页**：图片本身就在内存里，直接送识别，不经过系统截屏通道。
+- **三种呈现**：盖在原文气泡上（白底可调透明度）、贴在原文旁边、列在页面下方。
+- **竖排**：日漫气泡多为竖排，译文可切换为从右往左、单列自上而下的日式排版。
+- **自动**：翻到新的一页自动识别翻译，可设置连续翻译 1 / 2 / 3 / 5 / 10 页。
+- **不落盘**：译文不写磁盘，每翻到一页现识别现翻译。
+
+实现见 `Trans.java`（接口与坐标归一化）、`ReaderView.java`（贴回画面的绘制）、
+`TransActivity.java`（设置页）。
 
 ## 说明
 

@@ -8,6 +8,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
@@ -27,6 +28,7 @@ import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 /** 阅读页：全屏黑底、点击呼出工具条、拖动跳页、点页码弹设置菜单。 */
@@ -46,7 +48,19 @@ public class ReaderActivity extends Activity implements ReaderView.Listener {
     private int total;
     private boolean userSeeking;
 
+    /** 已经翻译过（或正在翻译）的页码，避免重复请求。 */
+    private final java.util.Set<Integer> transBusy = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private final java.util.Set<Integer> transDone = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private TextView transTag;
+    private boolean transAlive = true;
+
     private BroadcastReceiver batteryReceiver;
+
+    @Override
+    protected void onDestroy() {
+        transAlive = false;
+        super.onDestroy();
+    }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable autoTick = new Runnable() {
@@ -76,6 +90,7 @@ public class ReaderActivity extends Activity implements ReaderView.Listener {
         reader.setListener(this);
         reader.setMode(ReaderPrefs.mode(this));
         reader.setFitMode(ReaderPrefs.fitMode(this));
+        syncTransStyle();
         root.addView(reader, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -96,6 +111,18 @@ public class ReaderActivity extends Activity implements ReaderView.Listener {
             getWindow().setStatusBarColor(Color.BLACK);
             getWindow().setNavigationBarColor(Color.BLACK);
         }
+    }
+
+    /**
+     * 把翻译外观偏好推给 ReaderView。
+     * 呈现方式/字号/竖排/字色/底板透明度每次从设置页返回都会重读，
+     * 所以在设置里改完返回阅读页立刻生效，不必重开阅读器。
+     */
+    private void syncTransStyle() {
+        reader.setTransStyle(ReaderPrefs.transMode(this), ReaderPrefs.transScale(this));
+        reader.setTransLook(ReaderPrefs.transVertical(this),
+                ReaderPrefs.transTextColor(this),
+                ReaderPrefs.transBgAlpha(this));
     }
 
     /** 应用会影响窗口本身的偏好（常亮/自动翻页/进度显示/时钟/电量）。 */
@@ -238,7 +265,17 @@ public class ReaderActivity extends Activity implements ReaderView.Listener {
     private JSONObject readLocalDir(String dir) throws Exception {
         java.io.File d = new java.io.File(dir);
         java.io.File[] fl = d.listFiles();
-        if (fl == null) return null;
+        // 三种失败要分开说清楚，否则用户只看到「没有可阅读的图片」无从下手：
+        // 目录不存在 / 读不到目录（权限、被删） / 目录里没有图片文件。
+        if (!d.exists()) {
+            throw new Exception("离线目录不存在：" + dir);
+        }
+        if (!d.isDirectory()) {
+            throw new Exception("离线目录不是文件夹：" + dir);
+        }
+        if (fl == null) {
+            throw new Exception("读不到离线目录（可能已被清理）：" + dir);
+        }
         java.util.List<java.io.File> imgs = new java.util.ArrayList<>();
         for (java.io.File f : fl) {
             String n = f.getName().toLowerCase(Locale.US);
@@ -246,6 +283,9 @@ public class ReaderActivity extends Activity implements ReaderView.Listener {
                     || n.endsWith(".webp") || n.endsWith(".png")) imgs.add(f);
         }
         java.util.Collections.sort(imgs, (a, b) -> a.getName().compareTo(b.getName()));
+        if (imgs.isEmpty()) {
+            throw new Exception("离线目录里没有图片（" + fl.length + " 个文件）：" + dir);
+        }
 
         JSONObject info = Downloader.readInfo(d);
         String bookAid = info == null ? aid : info.optString("aid", aid);
@@ -297,6 +337,11 @@ public class ReaderActivity extends Activity implements ReaderView.Listener {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tlp.setMargins(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
         top.addView(title, tlp);
+        // 翻译状态（识别中 / 已译 N 条），只在有动静时出现
+        transTag = Ui.text(this, "", 11, 0xFF8BC34A);
+        transTag.setPadding(0, 0, Ui.dp(this, 10), 0);
+        transTag.setVisibility(View.GONE);
+        top.addView(transTag);
         clock = Ui.text(this, "", 12, 0xFFAAAAAA);
         clock.setPadding(0, 0, Ui.dp(this, 12), 0);
         clock.setVisibility(View.GONE);
@@ -386,6 +431,8 @@ public class ReaderActivity extends Activity implements ReaderView.Listener {
                 "屏幕常亮：" + (ReaderPrefs.keepScreenOn(this) ? "开" : "关"),
                 "显示进度条：" + (ReaderPrefs.showProgress(this) ? "开" : "关"),
                 "显示时钟：" + (ReaderPrefs.showClock(this) ? "开" : "关"),
+                "翻译：" + (ReaderPrefs.transOn(this) ? "开" : "关")
+                        + "（" + Trans.modeName(ReaderPrefs.transMode(this)) + "）…",
                 "跳转到指定页…"
         };
         new AlertDialog.Builder(this)
@@ -418,6 +465,9 @@ public class ReaderActivity extends Activity implements ReaderView.Listener {
                             applyPrefs();
                             break;
                         case 7:
+                            transMenu();
+                            break;
+                        case 8:
                             jumpDialog();
                             break;
                         default:
@@ -532,6 +582,227 @@ public class ReaderActivity extends Activity implements ReaderView.Listener {
             seek.setProgress(page);
             counter.setText((page + 1) + " / " + totalIn);
         }
+        maybeTranslate(page);
+    }
+
+    // ---------------------------------------------------------------- 翻译
+
+    /**
+     * 翻到某一页时自动翻译。
+     *
+     * 不等用户操作：页面位图一解码出来就抓去 OCR + 翻译，译好了直接叠回原图
+     * 对应位置。已经译过的页、正在译的页都跳过；连翻多页时旧请求的结果会被
+     * 丢弃（transAlive 只跟 Activity 生命周期绑定，页面上各自按 page 存）。
+     */
+    private void maybeTranslate(final int page) {
+        if (!ReaderPrefs.transOn(this)) return;
+        if (page < 0 || page >= total) return;
+        int pages = Math.max(1, ReaderPrefs.transPages(this));
+        for (int i = page; i < Math.min(total, page + pages); i++) {
+            requestTranslate(i, 0);
+        }
+    }
+
+   /** 第 page 页发起翻译；bitmap 还没准备好时最多重试 12 次（约 6 秒）。 */
+    private void requestTranslate(final int page, final int attempt) {
+        if (!transAlive || isFinishing()) return;
+        if (transDone.contains(page) || transBusy.contains(page)) return;
+        final Bitmap bm = reader.pageBitmap(page);
+        if (bm == null || bm.isRecycled()) {
+            if (attempt < 12) {
+                ui.postDelayed(() -> requestTranslate(page, attempt + 1), 500L);
+            }
+            return;
+        }
+        transBusy.add(page);
+        setTransTag("识别中…");
+        final String ocr = ReaderPrefs.transOcrLang(this);
+        final String from = ReaderPrefs.transFrom(this);
+        final String to = ReaderPrefs.transTarget(this);
+        final String key = ReaderPrefs.transKey(this);
+        new Thread(() -> {
+            List<Trans.Item> items;
+            try {
+                items = Trans.analyze(bm, ocr, from, to, key);
+            } catch (Throwable e) {
+                items = new java.util.ArrayList<>();
+            }
+            final List<Trans.Item> res = items;
+            ui.post(() -> {
+                transBusy.remove(page);
+                if (!transAlive || isFinishing()) return;
+                if (res == null || res.isEmpty()) {
+                    transDone.add(page); // 这页确实没字，别反复重试
+                    setTransTag(Trans.lastError == null || Trans.lastError.length() == 0
+                            ? null : "翻译失败");
+                    return;
+                }
+                transDone.add(page);
+                reader.setTrans(page, res);
+                setTransTag("已译 " + res.size() + " 条");
+            });
+        }, "trans-" + page).start();
+    }
+
+    /** 顶栏右侧的小状态字（识别中/已译 N 条/失败），null 表示隐藏。 */
+    private void setTransTag(String s) {
+        if (transTag == null) return;
+        if (s == null || s.length() == 0) {
+            transTag.setVisibility(View.GONE);
+            return;
+        }
+        transTag.setText(s);
+        transTag.setVisibility(View.VISIBLE);
+    }
+
+    /** 重新翻译当前页（菜单里手动触发用）。 */
+    private void retranslate() {
+        int p = reader.currentPage();
+        if (p >= 0) {
+            transDone.remove(p);
+            transBusy.remove(p);
+            reader.clearTrans(p);
+            requestTranslate(p, 0);
+            Ui.toast(this, "正在重新识别第 " + (p + 1) + " 页");
+        }
+    }
+
+    /** 阅读页里的翻译菜单：开关、呈现方式、重新识别。 */
+    private void transMenu() {
+        final String[] items = {
+                "自动翻译：" + (ReaderPrefs.transOn(this) ? "开" : "关"),
+                "呈现方式：" + Trans.modeName(ReaderPrefs.transMode(this)),
+                "原文语言：" + Trans.ocrName(ReaderPrefs.transOcrLang(this)),
+                "译成：" + Trans.langName(ReaderPrefs.transTarget(this)),
+                "连续翻译：" + ReaderPrefs.transPages(this) + " 页",
+                "译文竖排：" + (ReaderPrefs.transVertical(this) ? "开" : "关"),
+                "更多外观设置…",
+                "重新识别当前页",
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("翻译")
+                .setItems(items, (DialogInterface d, int which) -> {
+                    switch (which) {
+                        case 0:
+                            ReaderPrefs.setTransOn(this, !ReaderPrefs.transOn(this));
+                            if (ReaderPrefs.transOn(this)) {
+                                transDone.clear();
+                                maybeTranslate(reader.currentPage());
+                            } else {
+                                reader.setTransStyle(ReaderPrefs.transMode(this), ReaderPrefs.transScale(this));
+                                for (int i = 0; i < total; i++) reader.clearTrans(i);
+                                setTransTag(null);
+                            }
+                            break;
+                        case 1:
+                            pickTransMode();
+                            break;
+                        case 2:
+                            pickOcrLang();
+                            break;
+                        case 3:
+                            pickTransLang();
+                            break;
+                        case 4:
+                            pickTransPages();
+                            break;
+                        case 5:
+                            ReaderPrefs.setTransVertical(this, !ReaderPrefs.transVertical(this));
+                            syncTransStyle();
+                            reader.invalidate();
+                            Ui.toast(this, ReaderPrefs.transVertical(this) ? "译文改为竖排" : "译文改为横排");
+                            break;
+                        case 6:
+                            startActivity(new Intent(this, TransActivity.class));
+                            break;
+                        case 7:
+                            retranslate();
+                            break;
+                        default:
+                            break;
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void pickTransMode() {
+        final String[] names = {
+                Trans.modeName(Trans.MODE_OVERLAY),
+                Trans.modeName(Trans.MODE_BESIDE),
+                Trans.modeName(Trans.MODE_LIST)};
+        final int[] vals = {Trans.MODE_OVERLAY, Trans.MODE_BESIDE, Trans.MODE_LIST};
+        int checked = 0;
+        for (int i = 0; i < vals.length; i++) if (vals[i] == ReaderPrefs.transMode(this)) checked = i;
+        new AlertDialog.Builder(this)
+                .setTitle("译文呈现方式")
+                .setSingleChoiceItems(names, checked, (DialogInterface d, int which) -> {
+                    ReaderPrefs.setTransMode(this, vals[which]);
+                    reader.setTransStyle(vals[which], ReaderPrefs.transScale(this));
+                    d.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void pickOcrLang() {
+        final String[] codes = Trans.OCR_LANGS;
+        String[] names = new String[codes.length];
+        int checked = 0;
+        for (int i = 0; i < codes.length; i++) {
+            names[i] = Trans.ocrName(codes[i]);
+            if (codes[i].equals(ReaderPrefs.transOcrLang(this))) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("原文语言")
+                .setSingleChoiceItems(names, checked, (DialogInterface d, int which) -> {
+                    ReaderPrefs.setTransOcrLang(this, codes[which]);
+                    transDone.clear();
+                    reader.setTransStyle(ReaderPrefs.transMode(this), ReaderPrefs.transScale(this));
+                    for (int i = 0; i < total; i++) reader.clearTrans(i);
+                    maybeTranslate(reader.currentPage());
+                    d.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void pickTransLang() {
+        final String[][] langs = Trans.LANGS;
+        String[] names = new String[langs.length];
+        int checked = 0;
+        for (int i = 0; i < langs.length; i++) {
+            names[i] = langs[i][1];
+            if (langs[i][0].equals(ReaderPrefs.transTarget(this))) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("译成")
+                .setSingleChoiceItems(names, checked, (DialogInterface d, int which) -> {
+                    ReaderPrefs.setTransTarget(this, langs[which][0]);
+                    transDone.clear();
+                    for (int i = 0; i < total; i++) reader.clearTrans(i);
+                    maybeTranslate(reader.currentPage());
+                    d.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void pickTransPages() {
+        final String[] names = {"只译当前页", "当前页 + 后 1 页", "当前页 + 后 2 页",
+                "当前页 + 后 4 页", "当前页 + 后 9 页"};
+        final int[] vals = {1, 2, 3, 5, 10};
+        int checked = 0;
+        for (int i = 0; i < vals.length; i++) if (vals[i] == ReaderPrefs.transPages(this)) checked = i;
+        new AlertDialog.Builder(this)
+                .setTitle("连续翻译页数")
+                .setSingleChoiceItems(names, checked, (DialogInterface d, int which) -> {
+                    ReaderPrefs.setTransPages(this, vals[which]);
+                    maybeTranslate(reader.currentPage());
+                    d.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     @Override
@@ -543,6 +814,8 @@ public class ReaderActivity extends Activity implements ReaderView.Listener {
     protected void onResume() {
         super.onResume();
         applyPrefs();
+        // 从设置页返回时外观可能已被改过：重推一次并让已译的页重绘。
+        syncTransStyle();
         startBatteryWatch();
     }
 

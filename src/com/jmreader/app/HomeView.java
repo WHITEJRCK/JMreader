@@ -819,6 +819,7 @@ public class HomeView extends LinearLayout {
         root.addView(menuItem(c, "◷", "浏览记录", () -> openList("浏览记录", ListActivity.MODE_HISTORY)));
         root.addView(menuItem(c, "↓", "离线下载", () -> c.startActivity(new Intent(c, DownloadActivity.class))));
         root.addView(menuItem(c, "#", "JM 号直达", () -> showJmJumpDialog(c)));
+        root.addView(menuItem(c, "文", "翻译设置", () -> c.startActivity(new Intent(c, TransActivity.class))));
         root.addView(menuItem(c, "⚙", "设置", () -> c.startActivity(new Intent(c, SettingsActivity.class))));
         root.addView(menuItem(c, "↻", "刷新线路", () -> {
             api.resetHost();
@@ -826,7 +827,7 @@ public class HomeView extends LinearLayout {
             boot();
         }));
         root.addView(menuItem(c, "ℹ", "关于", () -> new AlertDialog.Builder(c)
-                .setTitle("JMReader 1.0.31")
+                .setTitle("JMReader 1.0.34")
                 .setMessage("一个干净的漫画阅读客户端。\n\n无广告、无视频、无小说、无游戏、无签到。\n数据来自你原本使用的漫画站点。")
                 .setPositiveButton("好", null)
                 .show()));

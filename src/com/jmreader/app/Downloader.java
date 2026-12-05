@@ -36,6 +36,11 @@ public class Downloader {
         public final AtomicBoolean cancelled = new AtomicBoolean(false);
         public volatile int total;
         public volatile int done;
+        /** 抓取失败的页数（每页失败都跳过继续，最后汇总）。 */
+        public volatile int failed;
+        /** 前几条失败原因，写进 info.json，排查「下载了但打不开」用。 */
+        public final List<String> failReasons =
+                java.util.Collections.synchronizedList(new ArrayList<String>());
         public volatile String error;
 
         Job(String aid, String name) {
@@ -187,8 +192,22 @@ public class Downloader {
                             // 半截文件（可能长度 >1024、头也完整）要重新抓，否则离线
                             // 阅读时那几页解码失败 → 一片黑屏。用 fetch 里的
                             // Content-Length 校验 + isImage 双保险判定。
-                            if (!(out.exists() && out.length() > 1024 && isImage(out))) {
-                                byte[] data = fetch(u);
+                            boolean ok;
+                            String why = null;
+                            if (out.exists() && out.length() > 1024 && isImage(out)) {
+                                ok = true;
+                            } else {
+                                ok = false;
+                                String[] reason = new String[1];
+                                byte[] data = fetch(u, reason);
+                                if (data == null || data.length < 512 || !isImageData(data)) {
+                                    // 站点偶尔限流/超时，重试一次再判失败，避免整本空目录。
+                                    if (reason[0] == null) reason[0] = "内容不是图片";
+                                    data = fetch(u, reason);
+                                    if (data == null || data.length < 512 || !isImageData(data)) {
+                                        why = reason[0] == null ? "抓取失败" : reason[0];
+                                    }
+                                }
                                 if (data != null && data.length >= 512 && isImageData(data)) {
                                     if (needFix) data = Img.fixScrambled(data, pid, stem, scramble);
                                     // 原子写：先写 .tmp 再改名，中途被杀不会留下半截文件。
@@ -199,12 +218,21 @@ public class Downloader {
                                         fo.close();
                                         if (!tmp.renameTo(out)) {
                                             out.delete();
-                                            tmp.renameTo(out);
+                                            ok = tmp.renameTo(out);
+                                        } else {
+                                            ok = true;
                                         }
                                     } catch (Throwable ignored) {
                                     } finally {
                                         if (tmp.exists()) tmp.delete();
                                     }
+                                    if (!ok && why == null) why = "落盘失败";
+                                }
+                            }
+                            if (!ok) {
+                                job.failed++;
+                                if (why != null && job.failReasons.size() < 5) {
+                                    job.failReasons.add((i + 1) + ": " + why);
                                 }
                             }
                             job.done++;
@@ -234,7 +262,15 @@ public class Downloader {
                 if (author != null && author.length() > 0) info.put("author", author);
                 if (tags != null) info.put("tags", tags);
                 info.put("total", job.total);
-                info.put("done", job.done);
+                info.put("done", pageCount(dir));
+                // 有页抓失败时不能把 finished 写成 true：详情页会据此判「已下载好了」
+                // 而拒绝续传，用户就永远缺那几页。
+                info.put("failed", job.failed);
+                JSONArray whyArr = new JSONArray();
+                synchronized (job.failReasons) {
+                    for (String s : job.failReasons) whyArr.put(s);
+                }
+                info.put("fail_reasons", whyArr);
                 // 图片已在下载时还原成正常图，存的是正常 PNG：离线阅读不再二次还原。
                 info.put("fixed", true);
                 info.put("scramble_id", 0);
@@ -243,11 +279,14 @@ public class Downloader {
                 JSONArray pidArr = new JSONArray();
                 for (String p : pids) pidArr.put(p);
                 info.put("pids", pidArr);
-                info.put("finished", true);
+                info.put("finished", job.failed == 0);
                 info.put("time", System.currentTimeMillis());
                 FileOutputStream fo = new FileOutputStream(new File(dir, "info.json"));
                 fo.write(info.toString().getBytes("UTF-8"));
                 fo.close();
+                if (job.failed > 0) {
+                    job.error = "有 " + job.failed + " 张没抓到";
+                }
             } catch (Throwable t) {
                 Log.w(TAG, "download failed", t);
                 job.error = t.toString();
@@ -304,6 +343,11 @@ public class Downloader {
     }
 
     private static byte[] fetch(String url) {
+        return fetch(url, null);
+    }
+
+    /** @param why 传出失败原因（HTTP 码 / 异常），成功后保持 null。 */
+    private static byte[] fetch(String url, String[] why) {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(url).openConnection();
@@ -311,16 +355,27 @@ public class Downloader {
             c.setReadTimeout(30000);
             c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12)");
             c.setRequestProperty("Referer", "https://18comic.vip");
-            if (c.getResponseCode() >= 400) return null;
+            int code = c.getResponseCode();
+            if (code >= 400) {
+                if (why != null && why.length > 0) why[0] = "HTTP " + code;
+                return null;
+            }
             InputStream in = c.getInputStream();
             java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[16384];
             int n;
             while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
             in.close();
-            return bo.toByteArray();
+            byte[] data = bo.toByteArray();
+            long expect = c.getContentLength();
+            if (expect > 0 && data.length < expect) {
+                if (why != null && why.length > 0) why[0] = "只收到 " + data.length + "/" + expect;
+                return null;
+            }
+            return data;
         } catch (Exception e) {
             Log.w(TAG, "fetch " + url + " -> " + e);
+            if (why != null && why.length > 0) why[0] = e.getClass().getSimpleName();
             return null;
         } finally {
             if (c != null) c.disconnect();

@@ -233,6 +233,108 @@ public final class ReaderPrefs {
         sp(c).edit().putString("searchCat", v == null ? "" : v).apply();
     }
 
+    // ---------------------------------------------------------------- 翻译
+
+    /** 打开漫画时自动翻译当前页（及后面几页）。 */
+    public static boolean transOn(Context c) {
+        return sp(c).getBoolean("transOn", true);
+    }
+
+    public static void setTransOn(Context c, boolean v) {
+        sp(c).edit().putBoolean("transOn", v).apply();
+    }
+
+    /** 译文呈现方式：覆盖原文 / 旁注 / 页面下方列表。 */
+    public static int transMode(Context c) {
+        return sp(c).getInt("transMode", Trans.MODE_OVERLAY);
+    }
+
+    public static void setTransMode(Context c, int v) {
+        sp(c).edit().putInt("transMode", v).apply();
+    }
+
+    /** 原文语言（OCR 语言），见 Trans.OCR_LANGS。 */
+    public static String transOcrLang(Context c) {
+        return sp(c).getString("transOcr", "jpn");
+    }
+
+    public static void setTransOcrLang(Context c, String v) {
+        sp(c).edit().putString("transOcr", v == null ? "jpn" : v).apply();
+    }
+
+    /** 译文语言。 */
+    public static String transTarget(Context c) {
+        return sp(c).getString("transTo", "zh-CN");
+    }
+
+    public static void setTransTarget(Context c, String v) {
+        sp(c).edit().putString("transTo", v == null ? "zh-CN" : v).apply();
+    }
+
+    /** OCR 语言对应的翻译源语言代码；空串 = 让接口自动判断。 */
+    public static String transFrom(Context c) {
+        String o = transOcrLang(c);
+        if ("jpn".equals(o)) return "ja";
+        if ("chi_sim".equals(o) || "chi_tra".equals(o)) return "zh-CN";
+        if ("eng".equals(o)) return "en";
+        if ("kor".equals(o)) return "ko";
+        return "";
+    }
+
+    /** 自动连续翻译的页数（含当前页）。 */
+    public static int transPages(Context c) {
+        return sp(c).getInt("transPages", 1);
+    }
+
+    public static void setTransPages(Context c, int v) {
+        sp(c).edit().putInt("transPages", Math.max(1, Math.min(10, v))).apply();
+    }
+
+    /** 用户自己的 ocr.space key；空串用内置的公共 demo key（有频率限制）。 */
+    public static String transKey(Context c) {
+        return sp(c).getString("transKey", "");
+    }
+
+    public static void setTransKey(Context c, String v) {
+        sp(c).edit().putString("transKey", v == null ? "" : v.trim()).apply();
+    }
+
+    /** 译文文字大小倍数（相对屏幕宽度的比例，1.0 = 跟原文框自适应）。 */
+    public static float transScale(Context c) {
+        return sp(c).getFloat("transScale", 1f);
+    }
+
+    public static void setTransScale(Context c, float v) {
+        sp(c).edit().putFloat("transScale", Math.max(0.6f, Math.min(2f, v))).apply();
+    }
+
+    /** 译文是否竖排（日漫原文多是竖排，竖排阅读时更贴合气泡形状）。 */
+    public static boolean transVertical(Context c) {
+        return sp(c).getBoolean("transVert", true);
+    }
+
+    public static void setTransVertical(Context c, boolean v) {
+        sp(c).edit().putBoolean("transVert", v).apply();
+    }
+
+    /** 译文文字颜色（ARGB）。 */
+    public static int transTextColor(Context c) {
+        return sp(c).getInt("transTextColor", 0xFF111111);
+    }
+
+    public static void setTransTextColor(Context c, int v) {
+        sp(c).edit().putInt("transTextColor", v).apply();
+    }
+
+    /** 译文底板白色的不透明度（0 = 全透明，255 = 不透明白）。 */
+    public static int transBgAlpha(Context c) {
+        return sp(c).getInt("transBgAlpha", 242);
+    }
+
+    public static void setTransBgAlpha(Context c, int v) {
+        sp(c).edit().putInt("transBgAlpha", Math.max(0, Math.min(255, v))).apply();
+    }
+
     public static String themeName(int t) {
         if (t == THEME_DARK) return "暗色";
         if (t == THEME_SYSTEM) return "跟随系统";

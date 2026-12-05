@@ -40,7 +40,13 @@ public class DownloadActivity extends Activity {
         root = Ui.col(this);
         root.setBackgroundColor(Ui.bg(this));
         setContentView(root);
-        render();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 从详情页下完再回来时刷新列表/页数，否则看到的是进来那一刻的快照。
+        if (root != null) render();
     }
 
     private File dir() {
@@ -131,8 +137,16 @@ public class DownloadActivity extends Activity {
 
             String sub = n + " 张图";
             if (author != null && author.length() > 0) sub = author + " · " + sub;
-            if (info != null && info.optBoolean("finished", false)) sub += " · 已完成";
-            else sub += " · 未完成，可继续";
+            int failed = info == null ? 0 : info.optInt("failed", 0);
+            if (info != null && info.optBoolean("finished", false) && failed == 0 && n > 0) {
+                sub += " · 已完成";
+            } else if (failed > 0) {
+                sub += " · 缺 " + failed + " 张，点标题回去补齐";
+            } else if (n == 0) {
+                sub += " · 一张都没有，点标题重新下载";
+            } else {
+                sub += " · 未完成，可继续";
+            }
             TextView subTv = Ui.text(this, sub, 11, Ui.fg2(this));
             subTv.setPadding(0, Ui.dp(this, 5), 0, 0);
             col.addView(subTv);
@@ -158,7 +172,23 @@ public class DownloadActivity extends Activity {
     private void openLocal(File d) {
         File[] imgs = d.listFiles();
         if (imgs == null || imgs.length == 0) {
-            Ui.toast(this, "文件不完整");
+            Ui.toast(this, "这个目录是空的，没有图片文件：" + d.getName());
+            return;
+        }
+        int n = Downloader.pageCount(d);
+        if (n == 0) {
+            // 下载时全部抓取失败，只剩一个 info.json：这里直接给「重新下载」，
+            // 避免用户点进去只看到「这本漫画没有可阅读的图片」而无路可走。
+            new AlertDialog.Builder(this)
+                    .setTitle("没有图片")
+                    .setMessage("这个目录里只有记录文件，没有图片。\n重新下载这本书？")
+                    .setPositiveButton("重新下载", (dd, w) -> redownload(d))
+                    .setNeutralButton("删除目录", (dd, w) -> {
+                        deleteTree(d);
+                        render();
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
             return;
         }
         JSONObject info = Downloader.readInfo(d);
@@ -172,6 +202,33 @@ public class DownloadActivity extends Activity {
         String nm = info == null ? "" : info.optString("name", "");
         it.putExtra("name", nm.length() > 0 ? nm : d.getName());
         startActivity(it);
+    }
+
+    /** 目录里一张图都没有时，用 info.json 里的元信息重下一次。 */
+    private void redownload(final File d) {
+        JSONObject info = Downloader.readInfo(d);
+        final String aid = info == null ? d.getName() : info.optString("aid", d.getName());
+        String nm = info == null ? d.getName() : info.optString("name", d.getName());
+        String addtime = info == null ? "" : info.optString("addtime", "");
+        String author = info == null ? "" : info.optString("author", "");
+        JSONArray tags = info == null ? null : info.optJSONArray("tags");
+        Ui.toast(this, "开始重新下载…");
+        Downloader.start(this, aid, nm, addtime, author, tags, new Downloader.Progress() {
+            @Override
+            public void onProgress(Downloader.Job job) {
+            }
+
+            @Override
+            public void onFinish(Downloader.Job job) {
+                render();
+                int n = Downloader.pageCount(d);
+                if (job.error != null && n == 0) {
+                    Ui.toast(DownloadActivity.this, "还是没抓到：" + job.error);
+                } else if (n > 0) {
+                    Ui.toast(DownloadActivity.this, "已下载 " + n + " 张");
+                }
+            }
+        });
     }
 
     /** 点标题：跳回原画廊详情页。 */

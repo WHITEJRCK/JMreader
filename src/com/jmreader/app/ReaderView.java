@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
@@ -123,6 +124,23 @@ public class ReaderView extends View {
     private Listener listener;
     private int currentPage = -1;
     private boolean firedEnd;
+
+    /** 译文层：第 i 页 → 该页所有「原文框 + 译文」。按需由 ReaderActivity 填进来。 */
+    private final Map<Integer, List<Trans.Item>> trans = new HashMap<>();
+    private int transMode = Trans.MODE_OVERLAY;
+    private float transScale = 1f;
+    /** 译文竖排（日漫气泡多为竖排，竖排更省地方也更贴形状）。 */
+    private boolean transVert = true;
+    /** 译文文字颜色、白色底板的不透明度（0..255）。 */
+    private int transTextColor = 0xFF111111;
+    private int transBgAlpha = 242;
+    private final Paint tBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tEdge = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF tRect = new RectF();
+    private final RectF tTextRect = new RectF();
+    private final List<String> tLines = new ArrayList<>();
+    private final List<String> tCols = new ArrayList<>();
 
     private static final int GAP_DP = 3;
     /** 双指缩放的上限：最多放大到 3 倍。 */
@@ -261,6 +279,45 @@ public class ReaderView extends View {
 
     public void setListener(Listener l) {
         listener = l;
+    }
+
+    // ---------------------------------------------------------------- 译文层
+
+    /** 设置译文呈现方式（Trans.MODE_*）和字号倍数。 */
+    public void setTransStyle(int mode, float scale) {
+        transMode = mode;
+        transScale = scale <= 0f ? 1f : scale;
+        invalidate();
+    }
+
+    /** 竖排开关、文字颜色、白色底板透明度。 */
+    public void setTransLook(boolean vertical, int textColor, int bgAlpha) {
+        transVert = vertical;
+        transTextColor = textColor;
+        transBgAlpha = Math.max(0, Math.min(255, bgAlpha));
+        invalidate();
+    }
+
+    /** 塞进一页的译文；items 为空表示这页没文字/没翻译出来。 */
+    public void setTrans(int page, List<Trans.Item> items) {
+        if (items == null || items.isEmpty()) trans.remove(page);
+        else trans.put(page, items);
+        invalidate();
+    }
+
+    /** 清掉某页译文（重译前先清，避免旧框重叠）。 */
+    public void clearTrans(int page) {
+        trans.remove(page);
+        invalidate();
+    }
+
+    public boolean hasTrans(int page) {
+        return trans.containsKey(page);
+    }
+
+    /** 该页有没有文字，供上层判断要不要发起翻译。 */
+    public Bitmap pageBitmap(int page) {
+        return pages.get(page);
     }
 
     public float zoomLevel() {
@@ -676,6 +733,7 @@ public class ReaderView extends View {
             stepAnimation();
             drawHorizontal(cv);
             // 横向模式的页码变化由 goPage/scrollToPage/动画结束主动回调，这里只补加载
+            drawTransPanel(cv);
             return;
         }
         drawVertical(cv);
@@ -686,6 +744,63 @@ public class ReaderView extends View {
             if (listener != null) listener.onPageChanged(p, total);
             loadAround(p);
         }
+        drawTransPanel(cv);
+    }
+
+    /** 列表模式：整页译文贴在屏幕底部（半透明底板 + 折行）。 */
+    private void drawTransPanel(Canvas cv) {
+        if (transMode != Trans.MODE_LIST || total == 0) return;
+        int page = currentPage();
+        List<Trans.Item> items = trans.get(page);
+        if (items == null || items.isEmpty()) return;
+
+        float pad = Ui.dp(getContext(), 12);
+        float w = getWidth() - pad * 2;
+        float size = Math.max(Ui.dp(getContext(), 11), getWidth() * 0.03f * transScale);
+        tText.setTextSize(size);
+        tText.setColor(transTextColor);
+        Paint.FontMetrics fm = tText.getFontMetrics();
+        float lineH = fm.descent - fm.ascent;
+
+        // 先量高度，再决定底板从哪儿起
+        tLines.clear();
+        int rows = 0;
+        List<List<String>> blocks = new ArrayList<>();
+        for (int k = 0; k < items.size(); k++) {
+            String s = items.get(k).dst;
+            if (s == null || s.length() == 0) continue;
+            wrap(s, w - pad * 2);
+            blocks.add(new ArrayList<>(tLines));
+            rows += tLines.size() + 1;
+        }
+        if (rows == 0) return;
+        float boxH = rows * lineH + pad * 2;
+        float top = getHeight() - boxH - Ui.dp(getContext(), 16);
+        if (top < getHeight() * 0.35f) top = getHeight() * 0.35f;
+
+        // 列表底板：跟着用户设的透明度走，但至少留一点底，否则整块文字漂在画面上没法读
+        int bgA = Math.max(120, transBgAlpha);
+        tBg.setColor((bgA << 24) | 0x00FFFFFF);
+        tRect.set(pad * 0.6f, top, getWidth() - pad * 0.6f, getHeight() - Ui.dp(getContext(), 10));
+        cv.drawRoundRect(tRect, Ui.dp(getContext(), 10), Ui.dp(getContext(), 10), tBg);
+
+        float y = top + pad - fm.ascent;
+        tText.setColor(inkOnLight());
+        for (int k = 0; k < blocks.size(); k++) {
+            for (String ln : blocks.get(k)) {
+                cv.drawText(ln, pad, y, tText);
+                y += lineH;
+            }
+            y += lineH * 0.35f;
+        }
+    }
+
+    /** 白底上的字：用户选了白/浅色字时自动翻成深色，否则一片白看不清。 */
+    private int inkOnLight() {
+        int lum = ((transTextColor >> 16 & 0xFF) * 299
+                + (transTextColor >> 8 & 0xFF) * 587
+                + (transTextColor & 0xFF) * 114) / 1000;
+        return lum > 170 ? 0xFF111111 : transTextColor;
     }
 
     /** 推进松手后的吸附动画。 */
@@ -752,6 +867,7 @@ public class ReaderView extends View {
                 srcRect.set(0, 0, bm.getWidth(), bm.getHeight());
                 dstRect.set(left, y, left + w, y + h);
                 cv.drawBitmap(bm, srcRect, dstRect, bmpPaint);
+                drawTransOnPage(cv, i, dstRect);
             } else {
                 cv.drawRect(left, y, left + w, y + h, placePaint);
                 float cx = left + w / 2f;
@@ -828,6 +944,249 @@ public class ReaderView extends View {
         dstRect.offset((int) dx, 0);
         srcRect.set(0, 0, bm.getWidth(), bm.getHeight());
         cv.drawBitmap(bm, srcRect, dstRect, bmpPaint);
+        drawTransOnPage(cv, i, dstRect);
+    }
+
+    // ------------------------------------------------------------ 译文绘制
+
+    /**
+     * 在一页已绘制好的图片矩形上叠加译文。
+     *
+     * 译文框是归一化坐标（0..1，相对整页图），所以不管是竖滑的
+     * dstRect 还是横翻的（含缩放/平移后的）dstRect，都能用同一套换算贴住。
+     */
+    private void drawTransOnPage(Canvas cv, int page, Rect dst) {
+        List<Trans.Item> items = trans.get(page);
+        if (items == null || items.isEmpty() || dst.width() <= 0) return;
+
+        int mode = transMode;
+        float dw = dst.width(), dh = dst.height();
+
+        if (mode == Trans.MODE_LIST) {
+            // 列表模式不跟页面走，统一画在视口底部（见 drawTransPanel），
+            // 跟着页面画会被下一页盖掉。
+            return;
+        }
+
+        // 单条译文的字号基准：跟着页面宽度走，横屏大字、竖屏小字都能看清。
+        // 漫画一页通常 2~6 条，字号取宽度的 3.4%，再乘用户设置。
+        float base = dw * 0.034f * transScale;
+        if (base < Ui.dp(getContext(), 9)) base = Ui.dp(getContext(), 9);
+        if (base > dw * 0.09f) base = dw * 0.09f;
+
+        tText.setTextSize(base);
+        tText.setColor(transTextColor);
+        tText.setTypeface(android.graphics.Typeface.DEFAULT);
+
+        for (int k = 0; k < items.size(); k++) {
+            Trans.Item it = items.get(k);
+            RectF b = it.box;
+            float l = dst.left + b.left * dw;
+            float t = dst.top + b.top * dh;
+            float r = dst.left + b.right * dw;
+            float bt = dst.top + b.bottom * dh;
+            if (r - l < 2 || bt - t < 2) continue;
+            String text = it.dst;
+            if (text == null || text.length() == 0) continue;
+
+            if (mode == Trans.MODE_OVERLAY) {
+                drawOverlay(cv, text, l, t, r, bt);
+            } else {
+                drawBeside(cv, text, l, t, r, bt, dw);
+            }
+        }
+    }
+
+    /** 覆盖：把原文框擦白，再把译文按框宽折行塞进去。 */
+    private void drawOverlay(Canvas cv, String text, float l, float t, float r, float bt) {
+        float pad = Math.max(2f, (r - l) * 0.04f);
+        tRect.set(l - pad, t - pad, r + pad, bt + pad);
+        if (tRect.width() < 4 || tRect.height() < 4) return;
+
+        // 底板用纯白 + 用户设定的不透明度：0 就是完全透明（只留译文），
+        // 255 就是实心白（最彻底地盖住原文）。
+        tBg.setColor((transBgAlpha << 24) | 0x00FFFFFF);
+        cv.drawRoundRect(tRect, pad * 1.6f, pad * 1.6f, tBg);
+
+        tText.setColor(transTextColor);
+        if (transVert) {
+            drawVerticalText(cv, text, tRect, pad);
+            return;
+        }
+
+        float avail = tRect.width() - pad * 2;
+        if (avail < 8) return;
+        wrap(text, avail);
+        if (tLines.isEmpty()) return;
+
+        Paint.FontMetrics fm = tText.getFontMetrics();
+        float lineH = fm.descent - fm.ascent;
+        float totalH = lineH * tLines.size();
+        // 字数太多塞不进框：整体缩字号直到放得下（最多缩到 60%）
+        float size = tText.getTextSize();
+        float limitH = tRect.height() - pad * 2;
+        if (totalH > limitH && limitH > 0) {
+            float f = limitH / totalH;
+            if (f < 0.6f) f = 0.6f;
+            tText.setTextSize(size * f);
+            fm = tText.getFontMetrics();
+            lineH = fm.descent - fm.ascent;
+            totalH = lineH * tLines.size();
+            wrap(text, avail / f);
+        }
+        float y = tRect.top + pad - fm.ascent;
+        for (int i = 0; i < tLines.size(); i++) {
+            cv.drawText(tLines.get(i), tRect.left + pad, y, tText);
+            y += lineH;
+        }
+        tText.setTextSize(size);
+    }
+
+    /** 旁注：在原文框右侧或左侧找一块空位贴译文，不加底色只加细描边保证可读。 */
+    private void drawBeside(Canvas cv, String text, float l, float t, float r, float bt, float dw) {
+        float size = tText.getTextSize() * 0.86f;
+        tText.setTextSize(size);
+        Paint.FontMetrics fm = tText.getFontMetrics();
+        float lineH = fm.descent - fm.ascent;
+
+        if (transVert) {
+            // 竖排旁注：列宽够一个字即可，高度按可用空间给
+            float wCol = Math.max(size * 1.6f, dw * 0.05f);
+            float x = (r + dw * 0.02f + wCol <= dstRight(dw)) ? r + dw * 0.02f : l - wCol - dw * 0.02f;
+            if (x < 0) x = 0;
+            int len = text.replace(" ", "").length();
+            int rows = Math.max(1, (int) ((bt - t) / (lineH * 0.96f)));
+            int cols = Math.max(1, (int) Math.ceil(len / (float) rows));
+            float boxW = cols * size * 1.08f;
+            tBg.setColor((Math.min(transBgAlpha + 20, 255) << 24) | 0x00111111);
+            tRect.set(x - 3, t - 3, x + boxW + 3, bt + 3);
+            cv.drawRoundRect(tRect, 4, 4, tBg);
+            tText.setColor(transTextColor);
+            drawVerticalText(cv, text, tRect, 3);
+            tText.setTextSize(size / 0.86f);
+            return;
+        }
+
+        float wCol = Math.max(dw * 0.26f, size * 5f);
+        // 右边放得下就放右边，否则放左边
+        float x = (r + dw * 0.02f + wCol <= dstRight(dw)) ? r + dw * 0.02f : l - wCol - dw * 0.02f;
+        if (x < 0) x = 0;
+        wrap(text, wCol);
+        if (tLines.isEmpty()) return;
+
+        float boxH = lineH * tLines.size();
+        float y = t + Math.min(0, (bt - t - boxH) / 2f);
+
+        // 旁注自带深色底（否则浅色页面上看不清），只把原文白底透明度换算过来
+        tBg.setColor((Math.min(transBgAlpha + 20, 255) << 24) | 0x00111111);
+        tRect.set(x - 3, y - 3, x + wCol + 3, y + boxH + 3);
+        cv.drawRoundRect(tRect, 4, 4, tBg);
+        tText.setColor(inkOnSide());
+        float ty = y - fm.ascent;
+        for (int i = 0; i < tLines.size(); i++) {
+            cv.drawText(tLines.get(i), x, ty, tText);
+            ty += lineH;
+        }
+        tText.setColor(transTextColor);
+        tText.setTextSize(size / 0.86f);
+    }
+
+    /**
+     * 旁注底板是深色，字色由用户颜色决定；如果用户选了深色字，在深底上
+     * 会自动翻成白色，否则等于没字。
+     */
+    private int inkOnSide() {
+        int lum = ((transTextColor >> 16 & 0xFF) * 299
+                + (transTextColor >> 8 & 0xFF) * 587
+                + (transTextColor & 0xFF) * 114) / 1000;
+        return lum > 120 ? 0xFFFFFFFF : transTextColor;
+    }
+
+    /**
+     * 竖排绘制：从右往左一列列排（日式），单列自上而下。
+     * 放不下时按面积比缩字号（最多缩到 55%），保证整句都进框。
+     */
+    private void drawVerticalText(Canvas cv, String text, RectF box, float pad) {
+        String s = text.replace('\n', ' ').replace(" ", "");
+        if (s.length() == 0) return;
+        float availW = box.width() - pad * 2;
+        float availH = box.height() - pad * 2;
+        if (availW < 6 || availH < 6) return;
+
+        // 这里会把字号调小去塞内容，必须自己复原，否则下一条译文会继承小字号
+        final float origSize = tText.getTextSize();
+        float size = origSize;
+        float minSize = Math.max(Ui.dp(getContext(), 6), size * 0.45f);
+        Paint.FontMetrics fm = tText.getFontMetrics();
+        float step = (fm.descent - fm.ascent) * 0.96f;
+        float colW = size * 1.08f;
+        float rows, cols;
+        for (int iter = 0; iter < 5; iter++) {
+            tText.setTextSize(size);
+            fm = tText.getFontMetrics();
+            step = (fm.descent - fm.ascent) * 0.96f;
+            colW = size * 1.08f;
+            rows = Math.max(1f, availH / step);
+            cols = Math.max(1f, availW / colW);
+            if (rows * cols >= s.length()) break;
+            float f = (float) Math.sqrt((double) s.length() / (rows * cols));
+            if (f > 0.97f) f = 0.97f;
+            float next = size * f;
+            if (next < minSize) {
+                size = Math.min(size, minSize);
+                break;
+            }
+            size = next;
+        }
+        tText.setTextSize(size);
+        fm = tText.getFontMetrics();
+        step = (fm.descent - fm.ascent) * 0.96f;
+        colW = size * 1.08f;
+        int maxRows = Math.max(1, (int) (availH / step + 0.0001f));
+
+        Paint.Align oldAlign = tText.getTextAlign();
+        tText.setTextAlign(Paint.Align.CENTER);
+        int idx = 0;
+        float cx = box.right - pad - colW * 0.5f;
+        while (idx < s.length() && cx >= box.left - colW * 0.5f) {
+            int n = Math.min(maxRows, s.length() - idx);
+            float y = box.top + pad - fm.ascent;
+            for (int k = 0; k < n; k++) {
+                cv.drawText(s.substring(idx + k, idx + k + 1), cx, y, tText);
+                y += step;
+            }
+            idx += n;
+            cx -= colW;
+        }
+        tText.setTextAlign(oldAlign);
+        tText.setTextSize(origSize);
+    }
+
+    private float dstRight(float dw) {
+        return getWidth();
+    }
+
+    /** 按最大宽度折行（中文按字折，英文优先在空格处断）。 */
+    private void wrap(String text, float maxW) {
+        tLines.clear();
+        if (text == null || text.length() == 0 || maxW <= 0) return;
+        String s = text.replace('\n', ' ');
+        int start = 0;
+        int n = s.length();
+        while (start < n) {
+            int count = tText.breakText(s, start, n, true, maxW, null);
+            if (count <= 0) count = 1;
+            int end = start + count;
+            if (end < n) {
+                // 别把英文单词从中间劈开：往前找一个空格
+                int sp = s.lastIndexOf(' ', end - 1);
+                if (sp > start + 1 && end - sp < count * 0.6f) end = sp + 1;
+            }
+            String line = s.substring(start, end).trim();
+            if (line.length() > 0) tLines.add(line);
+            start = end;
+            while (start < n && s.charAt(start) == ' ') start++;
+        }
     }
 
     @Override

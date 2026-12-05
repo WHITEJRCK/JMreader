@@ -308,6 +308,44 @@ public class Api {
         return exec0(path, params, null);
     }
 
+    /**
+     * 带换线重试的请求。
+     * <p>
+     * 服务端偶尔会返回空响应或被截断的响应（表现为 JSON 报
+     * “End of input at character 0 of”），此时换一条线路重来一次通常就好了。
+     * 业务错误（401 未登录、403 等）不重试，直接抛给上层。
+     */
+    private Object execRetry(String path, String[] params) throws Exception {
+        String first = ensureHost();
+        String[] list = allHosts(first);
+        Exception last = null;
+        // 全线路都挂时不能把用户按在转圈上：给整轮一个总时限，
+        // 超了就带着最后一条错误返回（上层显示原因，用户可以下拉重试）。
+        long deadline = System.currentTimeMillis() + 20000L;
+        for (String cand : list) {
+            ensureHostFrom(cand);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                if (System.currentTimeMillis() > deadline) {
+                    ensureHostFrom(first);
+                    throw last == null ? new Exception("连接服务器超时") : last;
+                }
+                try {
+                    Object ok = exec0(path, params, null);
+                    // 这条线路能出数据，就把它记成当前线路（相当于一次健康检查）
+                    return ok;
+                } catch (ApiException ae) {
+                    throw ae;
+                } catch (Exception e) {
+                    last = e;
+                    Log.w("JmApi", path + " @" + cand + " 第" + (attempt + 1) + "次失败: " + e);
+                }
+            }
+        }
+        // 全部线路都失败：把当前线路还原，别把一条坏线路长期留在偏好里
+        ensureHostFrom(first);
+        throw last == null ? new Exception("无法连接服务器") : last;
+    }
+
     private Object exec0(String path, String[] params, String[] form) throws Exception {
         String h = ensureHost();
         String q = buildQuery(params);
@@ -357,7 +395,19 @@ public class Api {
         c.disconnect();
 
         String body = new String(bo.toByteArray(), "UTF-8");
-        JSONObject env = new JSONObject(body);
+        if (body.length() == 0) {
+            // 服务端偶发空响应；抛出去让 execRetry 换线重试，
+            // 否则上层只会看到 JSON 的 “End of input at character 0”。
+            throw new Exception("服务器返回空响应（线路 " + h + "）");
+        }
+        JSONObject env;
+        try {
+            env = new JSONObject(body);
+        } catch (Exception pe) {
+            // 半截 JSON（连接被对端掐断）会报 "End of input at character N"，
+            // 这对用户没有任何信息量，换成能看懂的说法并交给换线重试。
+            throw new Exception("服务器响应不完整（收到 " + body.length() + " 字节）");
+        }
         int ec = env.optInt("code", 0);
         if (ec != 200) {
             String msg = env.optString("errorMsg", "");
@@ -371,8 +421,12 @@ public class Api {
         if (plain == null) throw new Exception("解密失败");
         String json = extractJson(plain);
         if (json == null) return new JSONObject();
-        if (json.startsWith("[")) return new JSONArray(json);
-        return new JSONObject(json);
+        try {
+            if (json.startsWith("[")) return new JSONArray(json);
+            return new JSONObject(json);
+        } catch (Exception pe) {
+            throw new Exception("返回数据解析失败（" + json.length() + " 字节）");
+        }
     }
 
     public static class ApiException extends Exception {
@@ -385,7 +439,9 @@ public class Api {
     private void getAsync(final String path, final String[] params, final Cb cb) {
         run(() -> {
             try {
-                Object r = exec(path, params);
+                // 所有读接口都走换线重试：单条线路偶发空/截断响应不该
+                // 直接把「end of input」这种原始报错甩给用户。
+                Object r = execRetry(path, params);
                 cbDone(cb, r, null);
             } catch (Exception e) {
                 cbDone(cb, null, e.getMessage());
@@ -476,13 +532,13 @@ public class Api {
 
     /** 同步版，供下载线程用。 */
     public Object comicReadSync(String aid) throws Exception {
-        return exec("comic_read", new String[]{"id", aid, "lang", "TW"});
+        return execRetry("comic_read", new String[]{"id", aid, "lang", "TW"});
     }
 
     /** 只取一个分卷（不展开 series），供「按卷阅读」用。 */
     public JSONObject readChunkSync(String id) throws Exception {
         JSONArray all = new JSONArray();
-        Object v = exec("comic_read", new String[]{"id", id, "lang", "TW"});
+        Object v = execRetry("comic_read", new String[]{"id", id, "lang", "TW"});
         int scrambleId = 0;
         if (v instanceof JSONObject) {
             JSONObject jo = (JSONObject) v;
@@ -512,7 +568,7 @@ public class Api {
     /** 一本漫画的所有分卷 id（无 series 时返回只含 aid 的单元素列表）。 */
     public List<String> seriesIdsSync(String aid) throws Exception {
         List<String> ids = new ArrayList<>();
-        Object v = exec("chapter", new String[]{"id", aid, "lang", "TW"});
+        Object v = execRetry("chapter", new String[]{"id", aid, "lang", "TW"});
         if (v instanceof JSONObject) {
             JSONArray s = ((JSONObject) v).optJSONArray("series");
             if (s != null) {
@@ -538,12 +594,16 @@ public class Api {
         JSONArray all = new JSONArray();
         int scrambleId = 0;
         List<String> ids = seriesIdsSync(aid);
+        String lastErr = null;
         for (String id : ids) {
             Object v;
             try {
-                v = exec("comic_read", new String[]{"id", id, "lang", "TW"});
+                v = execRetry("comic_read", new String[]{"id", id, "lang", "TW"});
             } catch (Exception we) {
-                continue;   // 某一卷取不到就跳过，不整本失败
+                // 单卷失败先跳过（长本里某卷被下架很常见），但要把原因留下来：
+                // 如果所有卷都失败，上层看到的应该是真实原因而不是「没有图片」。
+                lastErr = we.getMessage();
+                continue;
             }
             if (!(v instanceof JSONObject)) continue;
             JSONObject jo = (JSONObject) v;
@@ -562,6 +622,9 @@ public class Api {
                 e.put("pid", pid.length() > 0 ? pid : id);
                 all.put(e);
             }
+        }
+        if (all.length() == 0 && lastErr != null) {
+            throw new Exception("拿不到这本的图片：" + lastErr);
         }
         JSONObject out = new JSONObject();
         out.put("images", all);
